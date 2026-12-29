@@ -116,6 +116,7 @@ export default function Auditor() {
             {error && <div className="mt-4 text-red-700">{error}</div>}
           </div>
         ) : (
+          <>
           <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
             <div className="space-y-6">
               <motion.section initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 240, damping: 24 }}
@@ -199,7 +200,7 @@ export default function Auditor() {
               )}
             </div>
 
-            <aside className="space-y-6">
+            <aside className="space-y-6 self-start lg:sticky lg:top-6">
               <motion.section initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} transition={{ type: "spring", stiffness: 260, damping: 26 }}
                 className="rounded-3xl bg-white p-6 shadow-sm">
                 <div className="text-sm font-semibold uppercase tracking-wider text-emerald-700">what you learned</div>
@@ -230,9 +231,10 @@ export default function Auditor() {
                   The package is {new Blob([JSON.stringify(pkg.proof)]).size} bytes of proof + 6 public numbers. Verification needs only the public key at <span className="font-mono">/zk/verification_key.json</span>.
                 </div>
               </motion.section>
-              <ImpossibleCard />
             </aside>
           </div>
+          <ImpossibleCard />
+          </>
         )}
       </main>
     </div>
@@ -253,6 +255,53 @@ function CountUp({ to, duration = 1.6 }: { to: number; duration?: number }) {
   return <span ref={ref}>{n.toLocaleString("en-IN")}</span>;
 }
 
+// Superscript digits for exponents in live numbers.
+const SUP: Record<string, string> = { "-": "⁻", "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹" };
+const sci = (x: number) => {
+  const [m, e] = x.toExponential(1).split("e");
+  return `${m} × 10${e.replace("+", "").split("").map((c) => SUP[c] ?? c).join("")}`;
+};
+const randHex = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+
+// A live, illustrative brute-force attempt at 10^18 hashes per second.
+function BruteForce() {
+  const ref = useRef<HTMLDivElement>(null);
+  const inView = useInView(ref);
+  const [t, setT] = useState(0);
+  const [hex, setHex] = useState(randHex);
+  useEffect(() => {
+    if (!inView) return;
+    const start = performance.now() - t * 1000;
+    const id = setInterval(() => { setT((performance.now() - start) / 1000); setHex(randHex()); }, 90);
+    return () => clearInterval(id);
+  }, [inView]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tried = Math.max(t, 0.001) * 1e18;
+  const pct = (tried / 2 ** 128) * 100;
+  return (
+    <div ref={ref} className="relative rounded-2xl bg-black/25 p-5 ring-1 ring-white/15">
+      <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-indigo-200">
+        <span className="flex items-center gap-2">
+          <motion.span className="h-2 w-2 rounded-full bg-emerald-400" animate={{ opacity: [1, 0.2, 1] }} transition={{ duration: 1, repeat: Infinity }} />
+          live brute-force attempt
+        </span>
+        <span className="tabular-nums">{t.toFixed(1)} s</span>
+      </div>
+      <div className="mt-3 truncate font-mono text-sm text-emerald-300">
+        <span className="text-indigo-300">trying </span>{hex}…
+      </div>
+      <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
+        <div><div className="text-indigo-300">hashes tried</div><div className="text-lg font-bold tabular-nums">{sci(tried)}</div></div>
+        <div><div className="text-indigo-300">of 2¹²⁸ needed</div><div className="text-lg font-bold tabular-nums">{sci(pct)} %</div></div>
+      </div>
+      <div className="mt-4 h-2 overflow-hidden rounded-full bg-white/10">
+        <motion.div className="h-full w-6 rounded-full bg-gradient-to-r from-transparent via-emerald-300 to-transparent"
+          animate={{ x: [-24, 24, -24] }} transition={{ duration: 2.4, repeat: Infinity, ease: "easeInOut" }} />
+      </div>
+      <div className="mt-2 text-xs text-indigo-200">Progress bar to scale: it would fill in about 10¹³ years.</div>
+    </div>
+  );
+}
+
 // Why a fake record cannot be made to match the anchored root.
 function ImpossibleCard() {
   const stats: { big: React.ReactNode; small: string }[] = [
@@ -261,37 +310,45 @@ function ImpossibleCard() {
     { big: <><CountUp to={800} />×</>, small: "the age of the universe" },
   ];
   return (
-    <motion.section initial={{ opacity: 0, y: 24 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: "-40px" }}
-      transition={{ type: "spring", stiffness: 220, damping: 24 }}
-      className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 to-indigo-900 p-6 text-white shadow-lg">
-      <motion.div aria-hidden className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-white/10 blur-2xl"
-        animate={{ scale: [1, 1.15, 1], opacity: [0.5, 0.8, 0.5] }} transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }} />
-      <div className="relative flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-indigo-200">
-        <motion.span initial={{ rotate: -20, scale: 0.6 }} whileInView={{ rotate: 0, scale: 1 }} viewport={{ once: true }}
-          transition={{ type: "spring", stiffness: 300, damping: 12, delay: 0.15 }}>
-          <ShieldCheck className="h-4 w-4" />
-        </motion.span>
-        why faking it is computationally impossible
+    <motion.section initial={{ opacity: 0, y: 32 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: "-60px" }}
+      transition={{ type: "spring", stiffness: 200, damping: 24 }}
+      className="relative mt-6 overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 via-indigo-800 to-violet-900 p-7 text-white shadow-lg">
+      <motion.div aria-hidden className="pointer-events-none absolute -right-20 -top-20 h-64 w-64 rounded-full bg-fuchsia-400/20 blur-3xl"
+        animate={{ x: [0, -40, 0], y: [0, 30, 0] }} transition={{ duration: 9, repeat: Infinity, ease: "easeInOut" }} />
+      <motion.div aria-hidden className="pointer-events-none absolute -bottom-24 left-1/3 h-64 w-64 rounded-full bg-sky-400/15 blur-3xl"
+        animate={{ x: [0, 50, 0], y: [0, -20, 0] }} transition={{ duration: 11, repeat: Infinity, ease: "easeInOut" }} />
+      <div className="relative grid items-center gap-7 lg:grid-cols-[1.15fr_1fr]">
+        <div>
+          <div className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-indigo-200">
+            <motion.span initial={{ rotate: -20, scale: 0.6 }} whileInView={{ rotate: 0, scale: 1 }} viewport={{ once: true }}
+              transition={{ type: "spring", stiffness: 300, damping: 12, delay: 0.15 }}>
+              <ShieldCheck className="h-4 w-4" />
+            </motion.span>
+            why faking it is computationally impossible
+          </div>
+          <p className="mt-3 text-[15px] leading-relaxed text-indigo-50">
+            <b className="text-white">A fake record that still matches the real root.</b> The record is hashed with Poseidon and climbs
+            13 tree levels to the anchored root, so a fake record needs a <i>hash collision</i>: two different inputs with the same hash.
+          </p>
+          <div className="mt-4 grid grid-cols-3 gap-3">
+            {stats.map((s, i) => (
+              <motion.div key={i} initial={{ opacity: 0, y: 14, scale: 0.95 }} whileInView={{ opacity: 1, y: 0, scale: 1 }} viewport={{ once: true }}
+                transition={{ type: "spring", stiffness: 260, damping: 20, delay: 0.2 + i * 0.12 }}
+                whileHover={{ y: -4, backgroundColor: "rgba(255,255,255,0.18)" }}
+                className="rounded-xl bg-white/10 px-2 py-3 text-center ring-1 ring-white/15">
+                <div className="text-2xl font-bold tabular-nums">{s.big}</div>
+                <div className="mt-0.5 text-xs leading-tight text-indigo-200">{s.small}</div>
+              </motion.div>
+            ))}
+          </div>
+          <p className="mt-4 text-sm leading-relaxed text-indigo-100">
+            Poseidon targets <b className="text-white">~128-bit security</b>: about 2<sup>128</sup> ≈ 3.4 × 10<sup>38</sup> tries. Even at
+            10<sup>18</sup> hashes per second (far more than every computer on Earth combined) that's about <b className="text-white">10<sup>13</sup> years</b>,
+            roughly <b className="text-white">800 × the age of the universe</b>.
+          </p>
+        </div>
+        <BruteForce />
       </div>
-      <p className="relative mt-3 text-[15px] leading-relaxed text-indigo-50">
-        <b className="text-white">A fake record that still matches the real root.</b> The record is hashed with Poseidon and climbs
-        13 tree levels to the anchored root, so a fake record needs a <i>hash collision</i>: two different inputs with the same hash.
-      </p>
-      <div className="relative mt-4 grid grid-cols-3 gap-2">
-        {stats.map((s, i) => (
-          <motion.div key={i} initial={{ opacity: 0, y: 12 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }}
-            transition={{ delay: 0.25 + i * 0.12 }} whileHover={{ y: -3, backgroundColor: "rgba(255,255,255,0.16)" }}
-            className="rounded-xl bg-white/10 px-2 py-3 text-center ring-1 ring-white/15">
-            <div className="text-xl font-bold tabular-nums">{s.big}</div>
-            <div className="mt-0.5 text-[11px] leading-tight text-indigo-200">{s.small}</div>
-          </motion.div>
-        ))}
-      </div>
-      <p className="relative mt-4 text-sm leading-relaxed text-indigo-100">
-        Poseidon targets <b className="text-white">~128-bit security</b>: about 2<sup>128</sup> ≈ 3.4 × 10<sup>38</sup> tries. Even at
-        10<sup>18</sup> hashes per second (far more than every computer on Earth combined) that's about <b className="text-white">10<sup>13</sup> years</b>,
-        roughly <b className="text-white">800 × the age of the universe</b>.
-      </p>
     </motion.section>
   );
 }
