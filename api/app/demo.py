@@ -293,7 +293,10 @@ def tamper(mode):
         head = vcs.status()["head"]
         entry = next(e for e in vcs.manifest(head)["entries"] if e["key"] == f"transactions:{HERO_TXN}")
         blob = store.blobs.find_one({"_id": entry["blob"]})
-        store.tamper_backup.replace_one({"_id": blob["_id"]}, blob, upsert=True)
+        # Back up only the first time: a repeated attack must not overwrite the original with
+        # the already-tampered blob, or "Undo attacks" would restore the forgery.
+        if not store.tamper_backup.find_one({"_id": blob["_id"]}):
+            store.tamper_backup.insert_one(blob)
         fields = [[n, 25_000_00 if n == "amount_paise" else v] for n, v in blob["fields"]]
         store.blobs.update_one({"_id": blob["_id"]}, {"$set": {"fields": fields}})
         return {"attack": "Edited committed txn #100600 directly in MongoDB: amount \u20b92,50,000 -> \u20b925,000",
@@ -309,7 +312,8 @@ def tamper(mode):
                 blocked = str(e).splitlines()[0]
             # A determined DBA disables the trigger and rewrites the root anyway.
             row = conn.execute("SELECT commit_id, merkle_root::text AS r FROM vcs.commits ORDER BY created_at DESC LIMIT 1").fetchone()
-            store.tamper_backup.replace_one({"_id": "root"}, {"_id": "root", "commit_id": row["commit_id"], "root": row["r"]}, upsert=True)
+            if not store.tamper_backup.find_one({"_id": "root"}):      # keep the first, untampered root
+                store.tamper_backup.insert_one({"_id": "root", "commit_id": row["commit_id"], "root": row["r"]})
             conn.execute("ALTER TABLE vcs.commits DISABLE TRIGGER trg_commits_immutable")
             conn.execute("UPDATE vcs.commits SET merkle_root = merkle_root + 1 WHERE commit_id = %s", (row["commit_id"],))
             conn.execute("ALTER TABLE vcs.commits ENABLE TRIGGER trg_commits_immutable")
@@ -329,13 +333,17 @@ def tamper(mode):
         for b in store.tamper_backup.find({"_id": {"$ne": "root"}, "kind": {"$exists": False}}):
             store.blobs.replace_one({"_id": b["_id"]}, b)
             undone.append(f"blob {b['_id'][:12]} restored")
-        r = store.tamper_backup.find_one({"_id": "root"})
-        if r:
-            with pg() as conn:
+        # roots (mode=root): the anchor chain holds each commit's original root, so put any
+        # rewritten root back from it (works even if the attack was run several times)
+        with pg() as conn:
+            bad = conn.execute("""SELECT c.commit_id FROM vcs.commits c JOIN vcs.anchors a USING (commit_id)
+                                  WHERE c.merkle_root <> a.merkle_root""").fetchall()
+            if bad:
                 conn.execute("ALTER TABLE vcs.commits DISABLE TRIGGER trg_commits_immutable")
-                conn.execute("UPDATE vcs.commits SET merkle_root = %s::numeric WHERE commit_id = %s", (r["root"], r["commit_id"]))
+                conn.execute("""UPDATE vcs.commits c SET merkle_root = a.merkle_root FROM vcs.anchors a
+                                WHERE a.commit_id = c.commit_id AND c.merkle_root <> a.merkle_root""")
                 conn.execute("ALTER TABLE vcs.commits ENABLE TRIGGER trg_commits_immutable")
-            undone.append(f"root of {r['commit_id'].strip()} restored")
+            undone += [f"root of {b['commit_id'].strip()} restored from the anchor chain" for b in bad]
         store.tamper_backup.drop()
         return {"undone": undone}
     raise vcs.VcsError("mode must be blob | root | undo")
