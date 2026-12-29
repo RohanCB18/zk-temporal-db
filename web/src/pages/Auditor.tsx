@@ -6,7 +6,7 @@
 // The anchor checks then ask the bank's public transparency log (and the external copy).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { CheckCircle2, EyeOff, FileJson, Loader2, Scale, Upload, XCircle, PenLine, RotateCcw } from "lucide-react";
+import { CheckCircle2, EyeOff, FileJson, Loader2, Scale, Upload, XCircle, PenLine, RotateCcw, ShieldCheck } from "lucide-react";
 import { api, type ProofPackage } from "../lib/api";
 import { bindClaim, groth16Verify, type ClaimCheck } from "../lib/zk";
 import { cx } from "../components/ui";
@@ -200,6 +200,28 @@ export default function Auditor() {
                 <div className="mt-4 rounded-xl bg-slate-100 p-3 text-sm text-slate-600">
                   The package is {new Blob([JSON.stringify(pkg.proof)]).size} bytes of proof + 6 public numbers. Verification needs only the public key at <span className="font-mono">/zk/verification_key.json</span>.
                 </div>
+              </section>
+              <section className="rounded-3xl bg-white p-6 shadow-sm">
+                <div className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-slate-500"><ShieldCheck className="h-4 w-4" /> why faking it is computationally impossible</div>
+                <p className="mt-3 text-sm text-slate-600">To pass these checks with a false claim, the bank would have to beat one of these:</p>
+                <ol className="mt-3 space-y-3 text-sm text-slate-700">
+                  <li>
+                    <b>A false claim on the real record.</b> The circuit's 12,531 equations force the value to satisfy the claim. If it doesn't, no set of numbers satisfies them, so no proof can be made at all.
+                  </li>
+                  <li>
+                    <b>A fake record that still matches the real root.</b> The record is hashed with Poseidon and climbs 13 tree levels to the anchored root, so a fake record needs a <i>hash collision</i>: two different inputs with the same hash.
+                    <div className="mt-2 rounded-xl bg-slate-100 p-3 text-slate-600">
+                      Poseidon targets <b>~128-bit security</b>: about 2<sup>128</sup> ≈ 3.4 × 10<sup>38</sup> tries. Even at 10<sup>18</sup> hashes per second (far more than every computer on Earth combined) that's about <b>10<sup>13</sup> years</b>, roughly <b>800 × the age of the universe</b>.
+                    </div>
+                  </li>
+                  <li>
+                    <b>Three curve points made without a real witness.</b> That means recovering secret numbers from points on the BN254 elliptic curve (the <i>discrete logarithm problem</i>), which no known method can do at this size.
+                  </li>
+                  <li>
+                    <b>Editing a real proof's claim.</b> The proof is bound to its 6 public inputs, so any change fails, as the "Try to forge the claim" button shows.
+                  </li>
+                </ol>
+                <p className="mt-3 text-xs text-slate-500">The one shortcut is the secret randomness from the one-time key setup. This demo's setup had a single contributor; production systems use multi-party ceremonies, so the keys stay safe if any one participant destroyed their share.</p>
               </section>
             </aside>
           </div>
