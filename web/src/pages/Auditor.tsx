@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence, MotionConfig, animate, useInView } from "motion/react";
 import { CheckCircle2, EyeOff, FileJson, Loader2, Scale, Upload, XCircle, PenLine, RotateCcw, ShieldCheck } from "lucide-react";
 import { api, type ProofPackage } from "../lib/api";
-import { bindClaim, groth16Verify, type ClaimCheck } from "../lib/zk";
+import { bindClaim, groth16Verify } from "../lib/zk";
 import { cx } from "../components/ui";
 import { cell, opText, shortHash } from "../lib/format";
 
@@ -19,7 +19,6 @@ export default function Auditor() {
   const [raw, setRaw] = useState("");
   const [error, setError] = useState("");
   const [steps, setSteps] = useState<Step[]>([]);
-  const [claims, setClaims] = useState<ClaimCheck[]>([]);
   const [editing, setEditing] = useState(false);
   const [drag, setDrag] = useState(false);
   const runId = useRef(0);
@@ -51,17 +50,29 @@ export default function Auditor() {
     ];
     const set = (i: number, patch: Partial<Step>) => { s[i] = { ...s[i], ...patch }; if (live()) setSteps([...s]); };
     setSteps([...s]);
-    setClaims([]);
     await new Promise((r) => setTimeout(r, 350));
 
+    const pf = p.proof ?? {};
+    const pt = (xy: any) => (Array.isArray(xy) ? xy.slice(0, 2).map((v: any) => shortHash(String(Array.isArray(v) ? v[0] : v), 8, 4)).join(", ") : "?");
+    const proofRows: TraceItem[] = [
+      { label: "π_A (G1 point)", a: pt(pf.pi_a) },
+      { label: "π_B (G2 point)", a: pt(pf.pi_b) },
+      { label: "π_C (G1 point)", a: pt(pf.pi_c) },
+      { label: "L = IC₀ + Σ sᵢ·ICᵢ", a: `${p.publicSignals?.length ?? 0} field elements folded into one point` },
+    ];
+    set(0, { extra: <AuditTrace rows={proofRows} live /> });
     const g = await groth16Verify(p.proof, p.publicSignals);
-    set(0, { state: g.ok ? "ok" : "bad", detail: `snarkjs.groth16.verify → ${g.ok} in ${g.ms} ms (no server involved)` });
+    await new Promise((r) => setTimeout(r, proofRows.length * 160 + 300));
+    set(0, { state: g.ok ? "ok" : "bad", detail: `snarkjs.groth16.verify → ${g.ok} in ${g.ms} ms (no server involved)`,
+      extra: <AuditTrace rows={[...proofRows, { label: "pairing check", a: "e(A, B) = e(α, β) · e(L, γ) · e(C, δ)", ok: g.ok, result: g.ok ? "holds" : "fails" }]} /> });
     await new Promise((r) => setTimeout(r, 450));
 
     set(1, { state: "running" });
     const c = await bindClaim(p);
-    if (live()) setClaims(c);
-    await new Promise((r) => setTimeout(r, 450));
+    const claimRows: TraceItem[] = c.map((x) => ({ label: x.label, a: shortHash(x.expected, 10, 6), b: shortHash(x.actual, 10, 6), ok: x.ok }));
+    set(1, { extra: <AuditTrace rows={claimRows} heads={["re-encoded here", "in the proof"]} live /> });
+    await new Promise((r) => setTimeout(r, claimRows.length * 160 + 350));
+    set(1, { extra: <AuditTrace rows={claimRows} heads={["re-encoded here", "in the proof"]} /> });
     set(1, { state: c.every((x) => x.ok) ? "ok" : "bad",
       detail: c.every((x) => x.ok) ? "all 6 public inputs match the stated claim" : `mismatch: ${c.filter((x) => !x.ok).map((x) => x.label).join(", ")}` });
     await new Promise((r) => setTimeout(r, 450));
@@ -70,6 +81,17 @@ export default function Auditor() {
     try {
       const r = await api.verifyPackage(p);
       const anchored = r.checks.find((x) => x.check.startsWith("Root is the one anchored"));
+      const at = r.anchor_trace;
+      if (at) {
+        const anchorRows: TraceItem[] = [
+          { label: `root: proof vs anchor #${at.seq ?? "?"}`, a: shortHash(at.proof_root, 10, 6), b: at.anchored_root ? shortHash(at.anchored_root, 10, 6) : "no anchor", ok: at.proof_root === at.anchored_root },
+          { label: "entry hash (SHA-256)", a: at.entry_hash ? shortHash(at.entry_hash, 10, 6) : "—", b: at.recomputed_entry ? shortHash(at.recomputed_entry, 10, 6) : "—", ok: !!at.entry_hash && at.entry_hash === at.recomputed_entry },
+          { label: `chain walk: ${at.chain_entries} entries`, a: `${at.broken_links} broken link${at.broken_links === 1 ? "" : "s"}`, ok: at.broken_links === 0 },
+        ];
+        set(2, { extra: <AuditTrace rows={anchorRows} heads={["from the proof / stored", "anchor log / recomputed"]} live /> });
+        await new Promise((res) => setTimeout(res, anchorRows.length * 160 + 350));
+        set(2, { extra: <AuditTrace rows={anchorRows} heads={["from the proof / stored", "anchor log / recomputed"]} /> });
+      }
       set(2, { state: anchored?.ok ? "ok" : "bad", detail: anchored?.ok ? `anchor #${p.anchor.seq} (${shortHash(p.anchor.entry_hash)}) holds this root; chain intact` : "the anchored root does not match (or the log is broken)" });
       const ext = r.checks.find((x) => x.check.startsWith("Anchor matches the externally"));
       if (ext) {
@@ -134,7 +156,7 @@ export default function Auditor() {
                 <div className="mt-4 flex gap-3">
                   {!editing && <button onClick={() => setEditing(true)} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50"><PenLine className="h-4 w-4" /> Try to forge the claim</button>}
                   <button onClick={() => raw && load(raw)} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50"><RotateCcw className="h-4 w-4" /> Original package</button>
-                  <button onClick={() => { setPkg(null); setSteps([]); setClaims([]); }} className="rounded-xl border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50">Load another</button>
+                  <button onClick={() => { setPkg(null); setSteps([]); }} className="rounded-xl border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50">Load another</button>
                 </div>
               </motion.section>
 
@@ -157,7 +179,7 @@ export default function Auditor() {
                           : s.state === "running" ? <Loader2 className="h-7 w-7 animate-spin text-indigo-600" /> : <span className="block h-7 w-7 rounded-full border-2 border-slate-300" />}
                       </motion.span>
                     </AnimatePresence>
-                    <div className="relative"><div className="text-lg font-semibold">{s.title}</div><div className="text-[15px] text-slate-600">{s.detail}</div></div>
+                    <div className="relative min-w-0 flex-1"><div className="text-lg font-semibold">{s.title}</div><div className="text-[15px] text-slate-600">{s.detail}</div>{s.extra}</div>
                   </motion.div>
                 ))}
               </section>
@@ -181,23 +203,6 @@ export default function Auditor() {
                 )}
               </AnimatePresence>
 
-              {claims.length > 0 && (
-                <details className="rounded-2xl bg-white p-5 shadow-sm">
-                  <summary className="cursor-pointer font-semibold">Public inputs: re-encoded claim vs proof</summary>
-                  <table className="mt-3 w-full text-sm">
-                    <tbody>
-                      {claims.map((c) => (
-                        <tr key={c.label} className="border-t border-slate-200">
-                          <td className="py-1.5 pr-3 text-slate-500">{c.label}</td>
-                          <td className="pr-3 font-mono">{shortHash(c.expected, 14, 6)}</td>
-                          <td className="pr-3 font-mono">{shortHash(c.actual, 14, 6)}</td>
-                          <td>{c.ok ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <XCircle className="h-4 w-4 text-red-600" />}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </details>
-              )}
             </div>
 
             <aside className="space-y-6 self-start lg:sticky lg:top-6">
@@ -239,6 +244,45 @@ export default function Auditor() {
       </main>
     </div>
     </MotionConfig>
+  );
+}
+
+type TraceItem = { label: string; a: string; b?: string; ok?: boolean; result?: string };
+
+// A small terminal panel replaying the values a check actually compared.
+function AuditTrace({ rows, heads, live = false }: { rows: TraceItem[]; heads?: [string, string]; live?: boolean }) {
+  const [n, setN] = useState(live ? 0 : rows.length);
+  useEffect(() => {
+    if (!live) { setN(rows.length); return; }
+    setN(0);
+    const id = setInterval(() => setN((x) => Math.min(rows.length, x + 1)), 160);
+    return () => clearInterval(id);
+  }, [live, rows.length]);
+  const two = rows.some((r) => r.b !== undefined);
+  return (
+    <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} className="mt-3 overflow-hidden">
+      <div className="rounded-xl bg-slate-900 p-3 font-mono text-[12px] leading-relaxed text-slate-300">
+        {two && heads && (
+          <div className="grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_1rem] gap-x-3 border-b border-white/10 pb-1 text-[10.5px] uppercase tracking-wider text-slate-500">
+            <span /><span>{heads[0]}</span><span>{heads[1]}</span><span />
+          </div>
+        )}
+        {rows.slice(0, n).map((r, i) => (
+          <motion.div key={r.label + i} initial={{ opacity: 0, x: -6, backgroundColor: "rgba(99,102,241,0.35)" }} animate={{ opacity: 1, x: 0, backgroundColor: "rgba(0,0,0,0)" }}
+            transition={{ duration: 0.35 }}
+            className={cx("grid items-center gap-x-3 rounded py-0.5", two ? "grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_1rem]" : "grid-cols-[minmax(0,1.3fr)_minmax(0,2fr)_1rem]")}>
+            <span className="truncate text-indigo-300" title={r.label}>{r.label}</span>
+            <span className={cx("truncate", r.b === undefined && r.ok !== undefined ? (r.ok ? "text-emerald-300" : "text-rose-300") : "text-slate-300")} title={r.a}>{r.a}</span>
+            {two && <span className={cx("truncate", r.ok === false ? "text-rose-300" : "text-emerald-300")} title={r.b}>{r.b ?? ""}</span>}
+            <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 600, damping: 18, delay: 0.1 }}
+              className={r.ok === undefined ? "text-slate-500" : r.ok ? "text-emerald-400" : "text-rose-400"}>
+              {r.ok === undefined ? "·" : r.ok ? "✓" : "✕"}
+            </motion.span>
+          </motion.div>
+        ))}
+        {live && n < rows.length && <div className="mt-1 animate-pulse text-slate-500">computing…</div>}
+      </div>
+    </motion.div>
   );
 }
 

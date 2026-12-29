@@ -1,10 +1,8 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
 import { motion } from "motion/react";
-import { Network, Snowflake, Search, KeyRound } from "lucide-react";
+import { Network, Search } from "lucide-react";
 import { api, type Ring } from "../lib/api";
-import { useAction } from "../lib/hooks";
 import { Badge, Button, Card, Empty, ErrorBox, Field, PageHeader, Spinner, inputCls } from "../components/ui";
 import { CommitPicker } from "../components/CommitPicker";
 import { inr } from "../lib/format";
@@ -22,7 +20,6 @@ export default function FraudRings() {
     if (next.ref === args.ref && next.minInr === args.minInr && next.hours === args.hours) q.refetch();
     else setArgs(next);
   };
-  const freeze = useAction((ids: number[]) => api.freeze(ids), (r) => `Frozen: ${r.frozen.join(", ") || "already frozen"} — commit to record it`);
 
   return (
     <>
@@ -82,17 +79,6 @@ export default function FraudRings() {
                           ))}
                         </tbody>
                       </table>
-                      <div className="mt-4 flex flex-wrap gap-3">
-                        <Button variant="danger" busy={freeze.isPending}
-                          onClick={() => confirm(`Freeze accounts ${ring.accounts.join(", ")}?`) && freeze.mutate(ring.accounts)}>
-                          <Snowflake className="h-4 w-4" /> Freeze ring accounts
-                        </Button>
-                        <Link to={`/prove?table=accounts&pk=${ring.accounts[0]}&field=status&value=FROZEN`}
-                          className="inline-flex items-center gap-2 rounded-xl border border-sky-400/40 bg-sky-400/10 px-4 py-2.5 text-[15px] text-sky-200 hover:bg-sky-400/20">
-                          <KeyRound className="h-4 w-4" /> Prove “account {ring.accounts[0]} status = FROZEN”
-                        </Link>
-                      </div>
-                      <p className="mt-2 text-sm text-slate-500">After freezing, commit on the Overview page — then the auditor can be given a ZK proof of the freeze without seeing any balances.</p>
                     </div>
                   </div>
                 </Card>

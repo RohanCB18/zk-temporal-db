@@ -55,7 +55,9 @@ export interface Diff {
   modified: { key: string; changes: FieldChange[] }[];
   summary: { added: number; deleted: number; modified: number };
 }
-export interface Layer { layer: string; ok: boolean; issues: any[] }
+export interface TraceRow { key: string; stored: string; computed: string; ok: boolean; link_ok?: boolean; root_ok?: boolean }
+export interface LayerTrace { checked: number; ms: number; op: string; rows: TraceRow[] }
+export interface Layer { layer: string; ok: boolean; issues: any[]; trace?: LayerTrace }
 export interface VerifyResult { commit_id: string; ok: boolean; root: string; layers: Layer[]; tampered_records: string[] }
 export interface VerifyRun { run_id: number; commit_id: string; ok: boolean; details: any; ran_at: string }
 export interface Anchor { seq: number; commit_id: string; merkle_root: string; prev_hash: string; entry_hash: string; anchored_at: string }
@@ -66,7 +68,8 @@ export interface ProofPackage {
   claim: Claim; claim_text: string; proof: any; publicSignals: string[];
   proving_ms: number; created_at: string; protocol: string;
 }
-export interface PackageCheck { valid: boolean; checks: { check: string; ok: boolean }[]; claim_text?: string; external_anchor?: any }
+export interface AnchorTrace { proof_root: string; anchored_root: string | null; seq: number | null; prev_hash: string | null; entry_hash: string | null; recomputed_entry: string | null; anchored_at: string | null; chain_entries: number; broken_links: number }
+export interface PackageCheck { valid: boolean; checks: { check: string; ok: boolean }[]; claim_text?: string; external_anchor?: any; anchor_trace?: AnchorTrace }
 export interface GraphData {
   nodes: { id: string; message: string; author: string; branch: string; created_at: string; added: number; modified: number; deleted: number; proofs: number }[];
   edges: { from: string; to: string }[];

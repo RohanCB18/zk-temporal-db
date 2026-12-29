@@ -135,11 +135,19 @@ def verify_package(pkg: dict) -> dict:
     checks.append({"check": "Proof is about exactly the stated claim and root", "ok": bound})
 
     with pg() as conn:
-        a = conn.execute("SELECT merkle_root::text AS root FROM vcs.anchors WHERE commit_id = %s",
-                         (pkg["commit_id"],)).fetchone()
+        a = conn.execute("""SELECT seq, merkle_root::text AS root, prev_hash, entry_hash, anchored_at,
+                                   vcs.fn_anchor_entry_hash(prev_hash, commit_id, merkle_root, anchored_at) AS recomputed
+                            FROM vcs.anchors WHERE commit_id = %s""", (pkg["commit_id"],)).fetchone()
         broken = conn.execute("SELECT count(*) AS n FROM vcs.fn_verify_anchor_chain()").fetchone()["n"]
+        entries = conn.execute("SELECT count(*) AS n FROM vcs.anchors").fetchone()["n"]
     anchored = a is not None and a["root"] == pkg["root"] and broken == 0
     checks.append({"check": "Root is the one anchored for that commit in the transparency log", "ok": anchored})
+    # What was compared, so the auditor can see the values and not just a yes/no.
+    anchor_trace = {"proof_root": pkg["root"], "anchored_root": a["root"] if a else None,
+                    "seq": a["seq"] if a else None, "prev_hash": a["prev_hash"] if a else None,
+                    "entry_hash": a["entry_hash"] if a else None, "recomputed_entry": a["recomputed"] if a else None,
+                    "anchored_at": a["anchored_at"].isoformat() if a else None,
+                    "chain_entries": entries, "broken_links": broken}
 
     external = None
     anchor = pkg.get("anchor") or {}
@@ -149,7 +157,7 @@ def verify_package(pkg: dict) -> dict:
             checks.append({"check": f"Anchor matches the externally published copy ({external['mode']})",
                            "ok": external["ok"]})
     return {"valid": all(x["ok"] for x in checks), "checks": checks, "claim_text": pkg.get("claim_text"),
-            "external_anchor": external}
+            "external_anchor": external, "anchor_trace": anchor_trace}
 
 
 def inclusion(ref: str, table: str, pk: str) -> dict:

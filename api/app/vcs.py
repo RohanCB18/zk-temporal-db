@@ -13,6 +13,7 @@ import hashlib
 import json
 import secrets
 import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -400,13 +401,35 @@ def checkout(branch: str, force: bool = False) -> dict:
 
 # ---------------------------------------------------------------- verify
 
+TRACE_ROWS = 40   # how many stored-vs-recomputed comparisons each layer sends back (failures always included)
+
+
+def _sample(rows: list[dict]) -> list[dict]:
+    bad = [r for r in rows if not r["ok"]]
+    return (bad + [r for r in rows if r["ok"]])[:max(TRACE_ROWS, len(bad))]
+
+
 def verify(ref: str) -> dict:
-    """Four independent integrity layers. Any edit to history breaks at least one."""
+    """Four independent integrity layers. Any edit to history breaks at least one.
+
+    Each layer also returns a `trace`: how many items it recomputed, how long that took, and a
+    sample of the actual stored-vs-recomputed values, so the UI can show the work being done.
+    """
+    clock = time.perf_counter
     with pg() as conn:
         cid = resolve(conn, ref)
         pg_root = str(conn.execute("SELECT merkle_root FROM vcs.commits WHERE commit_id = %s",
                                    (cid,)).fetchone()["merkle_root"])
+        t0 = clock()
         chain_issues = conn.execute("SELECT * FROM vcs.fn_verify_anchor_chain()").fetchall()
+        chain_rows = conn.execute(
+            """SELECT a.seq, a.commit_id, a.prev_hash, a.entry_hash,
+                      LAG(a.entry_hash, 1, repeat('0', 64)) OVER (ORDER BY a.seq) AS expected_prev,
+                      vcs.fn_anchor_entry_hash(a.prev_hash, a.commit_id, a.merkle_root, a.anchored_at) AS recomputed,
+                      a.merkle_root::text = cm.merkle_root::text AS root_ok
+               FROM vcs.anchors a JOIN vcs.commits cm ON cm.commit_id = a.commit_id
+               ORDER BY a.seq""").fetchall()
+        chain_ms = (clock() - t0) * 1000
         anchor = conn.execute("SELECT seq, merkle_root, entry_hash FROM vcs.anchors WHERE commit_id = %s",
                               (cid,)).fetchone()
     tree = manifest(cid)
@@ -415,35 +438,59 @@ def verify(ref: str) -> dict:
     layers = []
 
     # 1. every blob still hashes to its content address
-    content_bad = []
+    t0 = clock()
+    content_bad, rows = [], []
     for e in entries:
         b = blobs.get(e["blob"])
+        got = blob_id(b) if b is not None else None
         if b is None:
             content_bad.append({"key": e["key"], "problem": "blob missing"})
-        elif blob_id(b) != e["blob"]:
+        elif got != e["blob"]:
             content_bad.append({"key": e["key"], "problem": "record content changed after commit"})
-    layers.append({"layer": "1. Record content hashes (SHA-256)", "ok": not content_bad, "issues": content_bad})
+        rows.append({"key": e["key"], "stored": e["blob"], "computed": got or "missing", "ok": got == e["blob"]})
+    layers.append({"layer": "1. Record content hashes (SHA-256)", "ok": not content_bad, "issues": content_bad,
+                   "trace": {"checked": len(entries), "ms": round((clock() - t0) * 1000, 1),
+                             "op": "SHA-256(canonical JSON of the record) vs its content address",
+                             "rows": _sample(rows)}})
 
     # 2. every leaf recomputes from the stored record + salt
+    t0 = clock()
     present = [e for e in entries if e["blob"] in blobs]
     leaves = zk.leaves_for([{k: blobs[e["blob"]][k] for k in ("table", "pk", "fields", "salt")} for e in present])
     leaf_bad = [{"key": e["key"], "problem": "Merkle leaf does not match record"}
                 for e, leaf in zip(present, leaves) if leaf != e["leaf"]]
-    layers.append({"layer": "2. Merkle leaves (Poseidon)", "ok": not leaf_bad, "issues": leaf_bad})
+    rows = [{"key": e["key"], "stored": e["leaf"], "computed": leaf, "ok": leaf == e["leaf"]}
+            for e, leaf in zip(present, leaves)]
+    layers.append({"layer": "2. Merkle leaves (Poseidon)", "ok": not leaf_bad, "issues": leaf_bad,
+                   "trace": {"checked": len(present), "ms": round((clock() - t0) * 1000, 1),
+                             "op": "Poseidon(table, pk, 8 field slots, salt) vs the leaf saved in the tree",
+                             "rows": _sample(rows)}})
 
     # 3. manifest leaves rebuild the root stored in PostgreSQL
+    t0 = clock()
     rebuilt = zk.merkle_root([e["leaf"] for e in entries])
     root_ok = rebuilt == pg_root == tree["root"]
     layers.append({"layer": "3. Merkle root vs commit record", "ok": root_ok,
                    "issues": [] if root_ok else [{"problem": "root mismatch", "rebuilt": rebuilt,
-                                                  "commit_table": pg_root, "manifest": tree["root"]}]})
+                                                  "commit_table": pg_root, "manifest": tree["root"]}],
+                   "trace": {"checked": len(entries), "ms": round((clock() - t0) * 1000, 1),
+                             "op": f"hash {len(entries)} leaves pairwise up 13 levels (8,192 slots, zero-padded)",
+                             "rows": [{"key": "rebuilt vs vcs.commits", "stored": pg_root, "computed": rebuilt, "ok": rebuilt == pg_root},
+                                      {"key": "rebuilt vs MongoDB tree", "stored": tree["root"], "computed": rebuilt, "ok": rebuilt == tree["root"]}]}})
 
     # 4. the anchor log is an unbroken hash chain and agrees with this commit
     anchor_ok = not chain_issues and anchor is not None and str(anchor["merkle_root"]) == pg_root
+    rows = [{"key": f"#{r['seq']} {r['commit_id'].strip()[:10]}", "stored": r["entry_hash"], "computed": r["recomputed"],
+             "ok": r["entry_hash"] == r["recomputed"] and r["prev_hash"] == r["expected_prev"] and r["root_ok"],
+             "link_ok": r["prev_hash"] == r["expected_prev"], "root_ok": r["root_ok"]} for r in chain_rows]
     layers.append({"layer": "4. Anchor hash chain (transparency log)", "ok": anchor_ok,
                    "issues": [dict(i, commit_id=i["commit_id"].strip()) for i in chain_issues]
                    + ([] if anchor and str(anchor["merkle_root"]) == pg_root
-                      else [{"problem": "anchored root differs from commit root"}])})
+                      else [{"problem": "anchored root differs from commit root"}])},
+                   )
+    layers[-1]["trace"] = {"checked": len(chain_rows), "ms": round(chain_ms, 1),
+                           "op": "SHA-256(prev_hash | commit | root | time) recomputed in PostgreSQL; prev_hash must equal the previous entry",
+                           "rows": rows}
 
     # 5. (optional) the anchor entry matches the copy published outside our infrastructure
     if anchoring.mode() != "off" and anchor is not None:
