@@ -5,7 +5,7 @@
 //      cannot show one claim while the proof is about another)
 // The anchor checks then ask the bank's public transparency log (and the external copy).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import { motion, AnimatePresence, MotionConfig, animate, useInView } from "motion/react";
 import { CheckCircle2, EyeOff, FileJson, Loader2, Scale, Upload, XCircle, PenLine, RotateCcw, ShieldCheck } from "lucide-react";
 import { api, type ProofPackage } from "../lib/api";
 import { bindClaim, groth16Verify, type ClaimCheck } from "../lib/zk";
@@ -87,6 +87,7 @@ export default function Auditor() {
     ? (steps.every((x) => x.state === "ok" || x.state === "skip") && steps.slice(0, 2).every((x) => x.state === "ok") ? "valid" : "invalid") : null;
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="palette-native min-h-screen bg-[#f4f1ea] text-slate-900">
       <header className="border-b border-slate-300 bg-white">
         <div className="mx-auto flex max-w-6xl items-center gap-3 px-6 py-4">
@@ -117,7 +118,8 @@ export default function Auditor() {
         ) : (
           <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
             <div className="space-y-6">
-              <section className="rounded-3xl bg-white p-7 shadow-sm">
+              <motion.section initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ type: "spring", stiffness: 240, damping: 24 }}
+                className="rounded-3xl bg-white p-7 shadow-sm">
                 <div className="text-sm font-semibold uppercase tracking-wider text-slate-500">claim under review</div>
                 {!editing ? (
                   <div className="mt-2 text-3xl font-semibold">
@@ -133,26 +135,45 @@ export default function Auditor() {
                   <button onClick={() => raw && load(raw)} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50"><RotateCcw className="h-4 w-4" /> Original package</button>
                   <button onClick={() => { setPkg(null); setSteps([]); setClaims([]); }} className="rounded-xl border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50">Load another</button>
                 </div>
-              </section>
+              </motion.section>
 
               <section className="space-y-3">
                 {steps.map((s, i) => (
-                  <motion.div key={s.title} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.05 }}
-                    className={cx("flex items-start gap-4 rounded-2xl border bg-white px-5 py-4 transition-colors",
-                      s.state === "ok" && "border-emerald-400 bg-emerald-50", s.state === "bad" && "border-red-400 bg-red-50")}>
-                    {s.state === "ok" ? <CheckCircle2 className="h-7 w-7 shrink-0 text-emerald-600" /> : s.state === "bad" ? <XCircle className="h-7 w-7 shrink-0 text-red-600" />
-                      : s.state === "running" ? <Loader2 className="h-7 w-7 shrink-0 animate-spin text-indigo-600" /> : <span className="h-7 w-7 shrink-0 rounded-full border-2 border-slate-300" />}
-                    <div><div className="text-lg font-semibold">{s.title}</div><div className="text-[15px] text-slate-600">{s.detail}</div></div>
+                  <motion.div key={s.title} initial={{ opacity: 0, x: -16 }} animate={{ opacity: s.state === "pending" ? 0.6 : 1, x: 0 }}
+                    transition={{ type: "spring", stiffness: 260, damping: 24, delay: i * 0.08 }} whileHover={{ y: -2 }}
+                    className={cx("relative flex items-start gap-4 overflow-hidden rounded-2xl border bg-white px-5 py-4 shadow-sm transition-colors duration-500",
+                      s.state === "ok" && "border-emerald-400 bg-emerald-50", s.state === "bad" && "border-red-400 bg-red-50",
+                      s.state === "running" && "border-indigo-300")}>
+                    {s.state === "running" && (
+                      <motion.span aria-hidden className="absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-indigo-100 to-transparent"
+                        initial={{ x: "-100%" }} animate={{ x: "300%" }} transition={{ duration: 1.1, repeat: Infinity, ease: "linear" }} />
+                    )}
+                    <AnimatePresence mode="wait" initial={false}>
+                      <motion.span key={s.state} className="relative shrink-0"
+                        initial={{ scale: 0.3, opacity: 0, rotate: -30 }} animate={{ scale: 1, opacity: 1, rotate: 0 }} exit={{ scale: 0.3, opacity: 0 }}
+                        transition={{ type: "spring", stiffness: 420, damping: 18 }}>
+                        {s.state === "ok" ? <CheckCircle2 className="h-7 w-7 text-emerald-600" /> : s.state === "bad" ? <XCircle className="h-7 w-7 text-red-600" />
+                          : s.state === "running" ? <Loader2 className="h-7 w-7 animate-spin text-indigo-600" /> : <span className="block h-7 w-7 rounded-full border-2 border-slate-300" />}
+                      </motion.span>
+                    </AnimatePresence>
+                    <div className="relative"><div className="text-lg font-semibold">{s.title}</div><div className="text-[15px] text-slate-600">{s.detail}</div></div>
                   </motion.div>
                 ))}
               </section>
 
               <AnimatePresence>
                 {verdict && (
-                  <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }}
-                    className={cx("rounded-3xl px-7 py-6 text-white shadow-lg", verdict === "valid" ? "bg-emerald-600" : "bg-red-600")}>
-                    <div className="text-3xl font-bold">{verdict === "valid" ? "VERIFIED" : "REJECTED"}</div>
-                    <div className="mt-1 text-lg opacity-90">{verdict === "valid"
+                  <motion.div key={verdict} initial={{ opacity: 0, scale: 0.9, y: 12 }}
+                    animate={verdict === "valid" ? { opacity: 1, scale: 1, y: 0 } : { opacity: 1, scale: 1, y: 0, x: [0, -10, 10, -6, 6, 0] }}
+                    exit={{ opacity: 0, scale: 0.95 }} transition={{ type: "spring", stiffness: 300, damping: 20, x: { duration: 0.45 } }}
+                    className={cx("relative overflow-hidden rounded-3xl px-7 py-6 text-white shadow-lg", verdict === "valid" ? "bg-emerald-600" : "bg-red-600")}>
+                    {verdict === "valid" && (
+                      <motion.span aria-hidden className="pointer-events-none absolute inset-y-0 w-1/3 -skew-x-12 bg-white/20"
+                        initial={{ left: "-40%" }} animate={{ left: "140%" }} transition={{ duration: 1.1, delay: 0.25, ease: "easeInOut" }} />
+                    )}
+                    <motion.div className="relative text-3xl font-bold" initial={{ letterSpacing: "0.3em", opacity: 0 }}
+                      animate={{ letterSpacing: "0em", opacity: 1 }} transition={{ duration: 0.5 }}>{verdict === "valid" ? "VERIFIED" : "REJECTED"}</motion.div>
+                    <div className="relative mt-1 text-lg opacity-90">{verdict === "valid"
                       ? "The bank has mathematically proven this statement about its historical records."
                       : "This package does not prove the stated claim."}</div>
                   </motion.div>
@@ -179,7 +200,8 @@ export default function Auditor() {
             </div>
 
             <aside className="space-y-6">
-              <section className="rounded-3xl bg-white p-6 shadow-sm">
+              <motion.section initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} transition={{ type: "spring", stiffness: 260, damping: 26 }}
+                className="rounded-3xl bg-white p-6 shadow-sm">
                 <div className="text-sm font-semibold uppercase tracking-wider text-emerald-700">what you learned</div>
                 {verdict !== "valid" ? (
                   <div className="mt-2 text-lg text-slate-500">{verdict === "invalid" ? "Nothing — this package does not prove its claim." : "Checking…"}</div>
@@ -187,47 +209,90 @@ export default function Auditor() {
                   ? <>Field <b>{pkg.claim.field}</b> of {pkg.claim.table} #{String(pkg.claim.pk)} was <b>{String(pkg.claim.value)}</b></>
                   : <>Field <b>{pkg.claim.field}</b> was {pkg.claim.op === "gte" ? "at least" : "at most"} <b>{String(pkg.claim.value)}</b> — not its exact value</>}
                   {" "}in the database state with root <span className="font-mono text-sm">{shortHash(pkg.root, 10, 4)}</span>.</div>}
-              </section>
-              <section className="rounded-3xl bg-white p-6 shadow-sm">
+              </motion.section>
+              <motion.section initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} transition={{ type: "spring", stiffness: 260, damping: 26, delay: 0.08 }}
+                className="rounded-3xl bg-white p-6 shadow-sm">
                 <div className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-slate-500"><EyeOff className="h-4 w-4" /> what stayed hidden</div>
                 <ul className="mt-3 space-y-1.5 text-slate-400">
-                  {pkg.claim.op !== "eq" && <li className="line-through">the exact {pkg.claim.field}</li>}
-                  <li className="line-through">every other field of this record</li>
-                  <li className="line-through">the record's position in the database</li>
-                  <li className="line-through">the random hiding salt</li>
-                  <li className="line-through">all other customers, accounts and transactions</li>
+                  {[...(pkg.claim.op !== "eq" ? [`the exact ${pkg.claim.field}`] : []),
+                    "every other field of this record", "the record's position in the database",
+                    "the random hiding salt", "all other customers, accounts and transactions"].map((t, i) => (
+                    <motion.li key={t} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.25 + i * 0.07 }}>
+                      <span className={cx("line-through transition-[text-decoration-color] duration-500",
+                        verdict === "valid" ? "decoration-slate-400" : "decoration-transparent")}
+                        style={{ transitionDelay: verdict === "valid" ? `${i * 120}ms` : "0ms" }}>
+                        {t}
+                      </span>
+                    </motion.li>
+                  ))}
                 </ul>
                 <div className="mt-4 rounded-xl bg-slate-100 p-3 text-sm text-slate-600">
                   The package is {new Blob([JSON.stringify(pkg.proof)]).size} bytes of proof + 6 public numbers. Verification needs only the public key at <span className="font-mono">/zk/verification_key.json</span>.
                 </div>
-              </section>
-              <section className="rounded-3xl bg-white p-6 shadow-sm">
-                <div className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-slate-500"><ShieldCheck className="h-4 w-4" /> why faking it is computationally impossible</div>
-                <p className="mt-3 text-sm text-slate-600">To pass these checks with a false claim, the bank would have to beat one of these:</p>
-                <ol className="mt-3 space-y-3 text-sm text-slate-700">
-                  <li>
-                    <b>A false claim on the real record.</b> The circuit's 12,531 equations force the value to satisfy the claim. If it doesn't, no set of numbers satisfies them, so no proof can be made at all.
-                  </li>
-                  <li>
-                    <b>A fake record that still matches the real root.</b> The record is hashed with Poseidon and climbs 13 tree levels to the anchored root, so a fake record needs a <i>hash collision</i>: two different inputs with the same hash.
-                    <div className="mt-2 rounded-xl bg-slate-100 p-3 text-slate-600">
-                      Poseidon targets <b>~128-bit security</b>: about 2<sup>128</sup> ≈ 3.4 × 10<sup>38</sup> tries. Even at 10<sup>18</sup> hashes per second (far more than every computer on Earth combined) that's about <b>10<sup>13</sup> years</b>, roughly <b>800 × the age of the universe</b>.
-                    </div>
-                  </li>
-                  <li>
-                    <b>Three curve points made without a real witness.</b> That means recovering secret numbers from points on the BN254 elliptic curve (the <i>discrete logarithm problem</i>), which no known method can do at this size.
-                  </li>
-                  <li>
-                    <b>Editing a real proof's claim.</b> The proof is bound to its 6 public inputs, so any change fails, as the "Try to forge the claim" button shows.
-                  </li>
-                </ol>
-                <p className="mt-3 text-xs text-slate-500">The one shortcut is the secret randomness from the one-time key setup. This demo's setup had a single contributor; production systems use multi-party ceremonies, so the keys stay safe if any one participant destroyed their share.</p>
-              </section>
+              </motion.section>
+              <ImpossibleCard />
             </aside>
           </div>
         )}
       </main>
     </div>
+    </MotionConfig>
+  );
+}
+
+// Counts up from 0 once the card scrolls into view.
+function CountUp({ to, duration = 1.6 }: { to: number; duration?: number }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const inView = useInView(ref, { once: true });
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (!inView) return;
+    const c = animate(0, to, { duration, ease: "easeOut", onUpdate: (v) => setN(Math.round(v)) });
+    return () => c.stop();
+  }, [inView, to, duration]);
+  return <span ref={ref}>{n.toLocaleString("en-IN")}</span>;
+}
+
+// Why a fake record cannot be made to match the anchored root.
+function ImpossibleCard() {
+  const stats: { big: React.ReactNode; small: string }[] = [
+    { big: <>2<sup>128</sup></>, small: "≈ 3.4 × 10³⁸ tries" },
+    { big: <>10<sup>13</sup></>, small: "years at 10¹⁸ hashes/s" },
+    { big: <><CountUp to={800} />×</>, small: "the age of the universe" },
+  ];
+  return (
+    <motion.section initial={{ opacity: 0, y: 24 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: "-40px" }}
+      transition={{ type: "spring", stiffness: 220, damping: 24 }}
+      className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-700 to-indigo-900 p-6 text-white shadow-lg">
+      <motion.div aria-hidden className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-white/10 blur-2xl"
+        animate={{ scale: [1, 1.15, 1], opacity: [0.5, 0.8, 0.5] }} transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }} />
+      <div className="relative flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-indigo-200">
+        <motion.span initial={{ rotate: -20, scale: 0.6 }} whileInView={{ rotate: 0, scale: 1 }} viewport={{ once: true }}
+          transition={{ type: "spring", stiffness: 300, damping: 12, delay: 0.15 }}>
+          <ShieldCheck className="h-4 w-4" />
+        </motion.span>
+        why faking it is computationally impossible
+      </div>
+      <p className="relative mt-3 text-[15px] leading-relaxed text-indigo-50">
+        <b className="text-white">A fake record that still matches the real root.</b> The record is hashed with Poseidon and climbs
+        13 tree levels to the anchored root, so a fake record needs a <i>hash collision</i>: two different inputs with the same hash.
+      </p>
+      <div className="relative mt-4 grid grid-cols-3 gap-2">
+        {stats.map((s, i) => (
+          <motion.div key={i} initial={{ opacity: 0, y: 12 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }}
+            transition={{ delay: 0.25 + i * 0.12 }} whileHover={{ y: -3, backgroundColor: "rgba(255,255,255,0.16)" }}
+            className="rounded-xl bg-white/10 px-2 py-3 text-center ring-1 ring-white/15">
+            <div className="text-xl font-bold tabular-nums">{s.big}</div>
+            <div className="mt-0.5 text-[11px] leading-tight text-indigo-200">{s.small}</div>
+          </motion.div>
+        ))}
+      </div>
+      <p className="relative mt-4 text-sm leading-relaxed text-indigo-100">
+        Poseidon targets <b className="text-white">~128-bit security</b>: about 2<sup>128</sup> ≈ 3.4 × 10<sup>38</sup> tries. Even at
+        10<sup>18</sup> hashes per second (far more than every computer on Earth combined) that's about <b className="text-white">10<sup>13</sup> years</b>,
+        roughly <b className="text-white">800 × the age of the universe</b>.
+      </p>
+    </motion.section>
   );
 }
 
