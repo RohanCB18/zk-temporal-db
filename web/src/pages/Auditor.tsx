@@ -6,7 +6,7 @@
 // The anchor checks then ask the bank's public transparency log (and the external copy).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence, MotionConfig, animate, useInView } from "motion/react";
-import { CheckCircle2, EyeOff, FileJson, Loader2, Scale, Upload, XCircle, PenLine, RotateCcw, ShieldCheck } from "lucide-react";
+import { CheckCircle2, ChevronDown, EyeOff, FileJson, Loader2, Scale, Upload, XCircle, PenLine, RotateCcw, ShieldCheck } from "lucide-react";
 import { api, type ProofPackage } from "../lib/api";
 import { bindClaim, groth16Verify } from "../lib/zk";
 import { cx } from "../components/ui";
@@ -19,6 +19,7 @@ export default function Auditor() {
   const [raw, setRaw] = useState("");
   const [error, setError] = useState("");
   const [steps, setSteps] = useState<Step[]>([]);
+  const [expanded, setExpanded] = useState<Record<number, boolean>>({});
   const [editing, setEditing] = useState(false);
   const [drag, setDrag] = useState(false);
   const runId = useRef(0);
@@ -55,16 +56,17 @@ export default function Auditor() {
     const pf = p.proof ?? {};
     const pt = (xy: any) => (Array.isArray(xy) ? xy.slice(0, 2).map((v: any) => shortHash(String(Array.isArray(v) ? v[0] : v), 8, 4)).join(", ") : "?");
     const proofRows: TraceItem[] = [
-      { label: "π_A (G1 point)", a: pt(pf.pi_a) },
-      { label: "π_B (G2 point)", a: pt(pf.pi_b) },
-      { label: "π_C (G1 point)", a: pt(pf.pi_c) },
-      { label: "L = IC₀ + Σ sᵢ·ICᵢ", a: `${p.publicSignals?.length ?? 0} field elements folded into one point` },
+      { label: "curve / field", a: "BN254 (alt_bn128) · F_p (~254-bit prime)" },
+      { label: "π_A (G1 point)", a: `(${pt(pf.pi_a)})` },
+      { label: "π_B (G2 point)", a: `(${pt(pf.pi_b)})` },
+      { label: "π_C (G1 point)", a: `(${pt(pf.pi_c)})` },
+      { label: "L = IC₀ + Σ sᵢ·ICᵢ", a: `${p.publicSignals?.length ?? 0} public signals folded into G1` },
     ];
     set(0, { extra: <AuditTrace rows={proofRows} live /> });
     const g = await groth16Verify(p.proof, p.publicSignals);
     await new Promise((r) => setTimeout(r, proofRows.length * 160 + 300));
     set(0, { state: g.ok ? "ok" : "bad", detail: `snarkjs.groth16.verify → ${g.ok} in ${g.ms} ms (no server involved)`,
-      extra: <AuditTrace rows={[...proofRows, { label: "pairing check", a: "e(A, B) = e(α, β) · e(L, γ) · e(C, δ)", ok: g.ok, result: g.ok ? "holds" : "fails" }]} /> });
+      extra: <AuditTrace rows={[...proofRows, { label: "bilinear pairing", a: "e(A, B) = e(α, β) · e(L, γ) · e(C, δ)", ok: g.ok, result: g.ok ? "holds" : "fails" }]} /> });
     await new Promise((r) => setTimeout(r, 450));
 
     set(1, { state: "running" });
@@ -161,27 +163,45 @@ export default function Auditor() {
               </motion.section>
 
               <section className="space-y-3">
-                {steps.map((s, i) => (
-                  <motion.div key={s.title} initial={{ opacity: 0, x: -16 }} animate={{ opacity: s.state === "pending" ? 0.6 : 1, x: 0 }}
-                    transition={{ type: "spring", stiffness: 260, damping: 24, delay: i * 0.08 }} whileHover={{ y: -2 }}
-                    className={cx("relative flex items-start gap-4 overflow-hidden rounded-2xl border bg-white px-5 py-4 shadow-sm transition-colors duration-500",
-                      s.state === "ok" && "border-emerald-400 bg-emerald-50", s.state === "bad" && "border-red-400 bg-red-50",
-                      s.state === "running" && "border-indigo-300")}>
-                    {s.state === "running" && (
-                      <motion.span aria-hidden className="absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-indigo-100 to-transparent"
-                        initial={{ x: "-100%" }} animate={{ x: "300%" }} transition={{ duration: 1.1, repeat: Infinity, ease: "linear" }} />
-                    )}
-                    <AnimatePresence mode="wait" initial={false}>
-                      <motion.span key={s.state} className="relative shrink-0"
-                        initial={{ scale: 0.3, opacity: 0, rotate: -30 }} animate={{ scale: 1, opacity: 1, rotate: 0 }} exit={{ scale: 0.3, opacity: 0 }}
-                        transition={{ type: "spring", stiffness: 420, damping: 18 }}>
-                        {s.state === "ok" ? <CheckCircle2 className="h-7 w-7 text-emerald-600" /> : s.state === "bad" ? <XCircle className="h-7 w-7 text-red-600" />
-                          : s.state === "running" ? <Loader2 className="h-7 w-7 animate-spin text-indigo-600" /> : <span className="block h-7 w-7 rounded-full border-2 border-slate-300" />}
-                      </motion.span>
-                    </AnimatePresence>
-                    <div className="relative min-w-0 flex-1"><div className="text-lg font-semibold">{s.title}</div><div className="text-[15px] text-slate-600">{s.detail}</div>{s.extra}</div>
-                  </motion.div>
-                ))}
+                {steps.map((s, i) => {
+                  const isOpen = expanded[i] ?? (s.state === "running" || s.state === "bad");
+                  return (
+                    <motion.div key={s.title} initial={{ opacity: 0, x: -16 }} animate={{ opacity: s.state === "pending" ? 0.6 : 1, x: 0 }}
+                      transition={{ type: "spring", stiffness: 260, damping: 24, delay: i * 0.08 }} whileHover={{ y: -2 }}
+                      className={cx("relative flex items-start gap-4 overflow-hidden rounded-2xl border bg-white px-5 py-4 shadow-sm transition-colors duration-500",
+                        s.state === "ok" && "border-emerald-400 bg-emerald-50", s.state === "bad" && "border-red-400 bg-red-50",
+                        s.state === "running" && "border-indigo-300")}>
+                      {s.state === "running" && (
+                        <motion.span aria-hidden className="absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-indigo-100 to-transparent"
+                          initial={{ x: "-100%" }} animate={{ x: "300%" }} transition={{ duration: 1.1, repeat: Infinity, ease: "linear" }} />
+                      )}
+                      <AnimatePresence mode="wait" initial={false}>
+                        <motion.span key={s.state} className="relative shrink-0"
+                          initial={{ scale: 0.3, opacity: 0, rotate: -30 }} animate={{ scale: 1, opacity: 1, rotate: 0 }} exit={{ scale: 0.3, opacity: 0 }}
+                          transition={{ type: "spring", stiffness: 420, damping: 18 }}>
+                          {s.state === "ok" ? <CheckCircle2 className="h-7 w-7 text-emerald-600" /> : s.state === "bad" ? <XCircle className="h-7 w-7 text-red-600" />
+                            : s.state === "running" ? <Loader2 className="h-7 w-7 animate-spin text-indigo-600" /> : <span className="block h-7 w-7 rounded-full border-2 border-slate-300" />}
+                        </motion.span>
+                      </AnimatePresence>
+                      <div className="relative min-w-0 flex-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="text-lg font-semibold">{s.title}</div>
+                            <div className="text-[15px] text-slate-600">{s.detail}</div>
+                          </div>
+                          {s.extra && (
+                            <button type="button" onClick={() => setExpanded((e) => ({ ...e, [i]: !isOpen }))}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300/80 bg-white/70 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-white">
+                              {isOpen ? "Hide" : "Details"}
+                              <ChevronDown className={cx("h-3.5 w-3.5 transition-transform", isOpen && "rotate-180")} />
+                            </button>
+                          )}
+                        </div>
+                        {isOpen && s.extra}
+                      </div>
+                    </motion.div>
+                  );
+                })}
               </section>
 
               <AnimatePresence>
