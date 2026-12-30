@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { CheckCircle2, Cpu, Loader2, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronDown, Cpu, Loader2, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
 import type { Layer, TraceRow, VerifyResult } from "../lib/api";
 import { cx } from "./ui";
 
@@ -10,6 +10,14 @@ export const EXPLAIN: Record<string, string> = {
   "3": "The leaves rebuild the Merkle root that PostgreSQL recorded for the commit.",
   "4": "The transparency log is an unbroken hash chain and holds the same root.",
   "5": "The anchor entry matches the copy published outside our infrastructure.",
+};
+
+const FORMULA: Record<string, string> = {
+  "1": "blob_id = SHA-256(canonical_json({table, pk, fields})) == ztdb.trees.entries[].blob",
+  "2": "leaf = Poseidon(tableTag, pk, slot_0..7, salt) == ztdb.trees.entries[].leaf  (BN254)",
+  "3": "merkle_root(ztdb.trees.entries[].leaf) == vcs.commits.merkle_root == ztdb.trees.root",
+  "4": "entry_hash = SHA-256(prev_hash | commit_id | merkle_root | anchored_at)  (vcs.anchors)",
+  "5": "external_anchor(seq, entry_hash) == vcs.anchors(seq, entry_hash)",
 };
 
 const ROW_MS = 28;        // playback speed of the trace rows
@@ -26,6 +34,7 @@ function playMs(l: Layer, stagger: number) {
  *  stored-vs-recomputed values the server computed, then shows its verdict. */
 export function Layers({ result, stagger = 550 }: { result: VerifyResult; stagger?: number }) {
   const [shown, setShown] = useState(0);          // layers with a verdict
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const ends = useMemo(() => {
     let t = 250;
     return result.layers.map((l) => (t += playMs(l, stagger)));
@@ -49,6 +58,8 @@ export function Layers({ result, stagger = 550 }: { result: VerifyResult; stagge
           const running = i === shown;
           const [n, ...rest] = l.layer.split(". ");
           const name = rest.join(". ") || l.layer;
+          const hasDetails = Boolean(l.trace || FORMULA[n]);
+          const isOpen = expanded[l.layer] ?? (running || (visible && !l.ok));
           return (
             <motion.div key={l.layer} layout initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.05, layout: { duration: 0.3 } }}
               className={cx("relative rounded-2xl border px-4 py-4 backdrop-blur transition-colors duration-500",
@@ -63,6 +74,13 @@ export function Layers({ result, stagger = 550 }: { result: VerifyResult; stagge
                   <div className="text-[17px] font-semibold text-white">{name}</div>
                   <div className="text-sm text-slate-400">{EXPLAIN[n]}</div>
                 </div>
+                {hasDetails && (running || visible) && (
+                  <button type="button" onClick={() => setExpanded((e) => ({ ...e, [l.layer]: !isOpen }))}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/15 bg-white/[0.05] px-2.5 py-1 text-xs font-medium text-slate-300 hover:bg-white/10">
+                    {isOpen ? "Hide" : "Details"}
+                    <ChevronDown className={cx("h-3.5 w-3.5 transition-transform", isOpen && "rotate-180")} />
+                  </button>
+                )}
                 <AnimatePresence mode="wait">
                   {!visible ? (
                     <motion.span key="wait" exit={{ opacity: 0 }} className="flex items-center gap-2 text-sm text-slate-500">
@@ -78,7 +96,16 @@ export function Layers({ result, stagger = 550 }: { result: VerifyResult; stagge
                 </AnimatePresence>
               </div>
 
-              {l.trace && (running || visible) && <Trace layer={l} n={n} live={running} />}
+              {isOpen && (running || visible) && (
+                <>
+                  {FORMULA[n] && (
+                    <div className="mt-2.5 pl-[46px] font-mono text-[12px] text-brand-cyan/90">
+                      {FORMULA[n]}
+                    </div>
+                  )}
+                  {l.trace && <Trace layer={l} n={n} live={running} />}
+                </>
+              )}
 
               <AnimatePresence>
                 {visible && !l.ok && l.issues.length > 0 && (
